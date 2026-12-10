@@ -1,0 +1,80 @@
+name: Verify solver and container
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests on ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.10"}
+          - {os: macos-latest, python: "3.12"}
+          - {os: windows-latest, python: "3.12"}
+    env:
+      PYTHONUTF8: "1"
+      OMP_THREAD_LIMIT: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Tesseract on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+      - name: Install Tesseract on macOS
+        if: runner.os == 'macOS'
+        run: command -v tesseract || brew install tesseract
+      - name: Install Tesseract on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cmd = Get-Command tesseract -ErrorAction SilentlyContinue
+          if (-not $cmd) {
+            choco install tesseract -y --no-progress
+            if ($LASTEXITCODE -notin @(0, 3010, 1641)) { exit $LASTEXITCODE }
+            $exe = Join-Path $env:ProgramFiles "Tesseract-OCR\tesseract.exe"
+            if (-not (Test-Path $exe)) { throw "Could not find Tesseract after installation" }
+            "TESSERACT_CMD=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+      - run: python -m pip install .
+      - run: killer-sudoku --help
+      - run: python -m unittest discover -s tests -v
+
+      - name: Execute demo notebook
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install ".[notebook]" nbconvert
+          jupyter nbconvert --to notebook --execute notebooks/Killer_Sudoku_Bot.ipynb \
+            --output-dir "$RUNNER_TEMP" --ExecutePreprocessor.timeout=120
+
+  container:
+    name: Build Docker image and solve both fixtures offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t killer-sudoku:ci .
+      - name: Check Compose and compare JSON from the container
+        env:
+          TELEGRAM_BOT_TOKEN: offline-check
+        run: |
+          docker compose config --quiet
+          mkdir -p "$RUNNER_TEMP/sudoku-output"
+          sudo chown 10001:10001 "$RUNNER_TEMP/sudoku-output"
+          for board in screenshot transparent; do
+            docker run --rm --network none --read-only --tmpfs /tmp \
+              -v "$PWD/examples:/input:ro" -v "$RUNNER_TEMP/sudoku-output:/output" \
+              killer-sudoku:ci solve "/input/$board.png" -o "/output/$board.json"
+            sudo python -c 'import json,sys; assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))' \
+              "examples/$board.json" "$RUNNER_TEMP/sudoku-output/$board.json"
+          done
