@@ -48,12 +48,15 @@ Use `docker compose down` to stop. The container includes Python, the OCR engine
 
 | Part | How it works |
 | --- | --- |
-| Locate the board | Four equally spaced major lines on each axis define the square crop. |
+| Normalize the lighting | Detect light clues on dark backgrounds and compensate for uneven brightness using a local estimate of the background. |
+| Locate the board | Check the major grid lines, correct perspective when needed, then use the clue positions to undo quarter turns. |
 | Recover the cages | A local contrast measurement finds dashes on 144 shared edges. Flood fill joins connected cells. Cage color is optional. |
 | Read the clues | Tesseract returns words with coordinates. Missing or low-confidence sums are read again from individual crops. |
 | Verify the answer | Digit domains shrink under Sudoku and cage constraints. Search branches on the smallest remaining domain and stops if it finds a second solution. |
 
-A typical input is an upright, unfilled, light-background 9×9 board with dark dashed outlines and a clue in the top-left cell of each cage. An oblique camera photo, a different boundary style or faint clues may need a sharper, straighter image. A unique answer validates the *recognized* puzzle. Exact image-to-reference tests check the recognition itself.
+Use an unfilled 9×9 board with dashed outlines and a clue in the top-left cell of each cage. Keep all four corners visible. The solver returns an upright, light-background board even when the input is rotated or uses a dark theme. The JSON coordinates follow this upright orientation.
+
+The image tests use two reference puzzles with simulated shadows, rotations and changes in contrast. Real phone photos, strong blur and very small clues can still cause recognition failures. A unique answer validates the *recognized* puzzle. Exact image-to-reference tests check the recognition itself.
 
 ## Reproduce the checks
 
