@@ -11,6 +11,7 @@ import requests
 from PIL import Image
 from requests.adapters import BaseAdapter
 
+from killer_sudoku.ocr import Reading
 from killer_sudoku.telegram_bot import MAX_BYTES, TelegramClient, TelegramError, handle_message, poll
 
 SAMPLE = (Path(__file__).resolve().parents[1] / "examples" / "screenshot.png").read_bytes()
@@ -47,6 +48,8 @@ class BotAPI(BaseAdapter):
                 response._content = json.dumps({"ok": False, "error_code": result,
                                                 "parameters": {"retry_after": 3}}).encode()
                 return response
+        elif method == "sendPhoto":
+            result = {"message_id": len(self.calls)}
         else:
             result = True
         response._content = json.dumps({"ok": True, "result": result}).encode()
@@ -84,6 +87,70 @@ class TelegramTests(unittest.TestCase):
     def test_document(self):
         self.send(document={"mime_type": "image/png", "file_id": "original"})
         self.assertEqual(self.api.calls[-1][0], "sendPhoto")
+
+    def test_requested_check_uses_original_group_and_reply(self):
+        self.send(document={"mime_type": "image/png", "file_id": "original"}, caption="/check 1 4")
+        prompt = self.client.pending[72, 72]
+        self.assertEqual(prompt.review.groups[prompt.index], (1, 2, 3))
+        request = self.api.calls[-1][1]
+        self.assertIn(b"clue.png", request.body)
+        self.assertIn(b"force_reply", request.body)
+        self.assertIn("Прочитано 12".encode(), request.body)
+        self.assertIn("оценка OCR".encode(), request.body)
+        self.send(text="12", reply_to_message={"message_id": prompt.message_id})
+        self.assertIn(b"solution.png", self.api.calls[-1][1].body)
+        self.assertFalse(self.client.pending)
+
+    def test_two_missing_sums_and_wrong_replies(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / "examples/screenshot.json").read_text())
+        clues = [Reading(c["sum"], 97) for c in data["cages"]]
+        clues[0] = Reading(None)
+        clues[1] = Reading(None)
+        with patch("killer_sudoku.pipeline.read_clues", return_value=clues):
+            self.send(photo=[{"file_id": "board", "width": 1080, "height": 1092}])
+        prompt = self.client.pending[72, 72]
+        self.assertEqual(prompt.index, 0)
+        reply = {"message_id": prompt.message_id}
+        self.send(text="9", reply_to_message=reply, **{"from": {"id": 11}})
+        self.send(text="9", reply_to_message={"message_id": 999})
+        self.send(text="12", reply_to_message=reply)
+        self.assertIs(self.client.pending[72, 72], prompt)
+        self.assertIn("от 1 до 9", parse_qs(self.api.calls[-1][1].body)["text"][0])
+        self.send(text="9", reply_to_message=reply)
+        second = self.client.pending[72, 72]
+        self.assertEqual(second.index, 1)
+        self.send(text="12", reply_to_message=reply)
+        self.assertIs(self.client.pending[72, 72], second)
+        self.send(text="12", reply_to_message={"message_id": second.message_id})
+        self.assertIn(b"solution.png", self.api.calls[-1][1].body)
+        self.assertFalse(self.client.pending)
+        self.assertEqual(sum(m == "getFile" for m, _ in self.api.calls), 1)
+
+    def test_cancel_and_expiry_discard_pending_photos(self):
+        clues = [Reading(None)] + [Reading(9, 91)] * 31
+        with patch("killer_sudoku.pipeline.read_clues", return_value=clues):
+            for action in ("cancel", "expire"):
+                with self.subTest(action=action):
+                    self.send(document={"mime_type": "image/png", "file_id": "original"})
+                    review = self.client.pending[72, 72]
+                    if action == "cancel":
+                        self.send(text="/cancel")
+                    else:
+                        review.expires = 0
+                    self.send(text="9", reply_to_message={"message_id": review.message_id})
+                    self.assertFalse(self.client.pending)
+                    self.assertEqual(self.api.calls[-1][0], "sendMessage")
+
+    def test_retry_failed_send_keeps_original_prompt(self):
+        self.send(document={"mime_type": "image/png", "file_id": "original"}, caption="/check 1 1")
+        prompt = self.client.pending[72, 72]
+        reply = {"message_id": prompt.message_id}
+        with patch.object(self.client, "call", side_effect=TelegramError("offline", retry_after=1)):
+            with self.assertRaises(TelegramError):
+                self.send(text="9", reply_to_message=reply)
+        self.assertIs(self.client.pending[72, 72], prompt)
+        self.send(text="9", reply_to_message=reply)
+        self.assertFalse(self.client.pending)
 
     def test_bad_file(self):
         self.api.picture = b"bad file"
