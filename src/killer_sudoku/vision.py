@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import numpy as np
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from scipy import ndimage as ndi
 
 from .errors import PuzzleError
@@ -135,8 +135,7 @@ def _rectify(image: Image.Image, mask: np.ndarray, origin: tuple[int, int]) -> I
                            Image.Resampling.BICUBIC, fillcolor="white")
 
 
-def _tilted_grid(image: Image.Image) -> Image.Image | None:
-    dark = np.asarray(image.convert("L")) < 160
+def _tilted_grid(image: Image.Image, dark: np.ndarray) -> Image.Image | None:
     labels, _ = ndi.label(dark, structure=np.ones((3, 3)))
     sizes = np.bincount(labels.ravel())
     sizes[0] = 0  # Background
@@ -160,20 +159,70 @@ def _tilted_grid(image: Image.Image) -> Image.Image | None:
     return None
 
 
-def extract_grid(image: Image.Image) -> Image.Image:
+def _normalize_lighting(image: Image.Image) -> Image.Image:
+    """Make strokes dark on a light background before detecting grid lines."""
+    gray = image.convert("L")
+    # Sample the centre to avoid treating dark margins as a dark board.
+    sample = np.asarray(gray.resize((240, 240), Image.Resampling.BOX))[60:180, 60:180]
+    middle, highlight = np.percentile(sample, (50, 99))
+    if middle < 110 and highlight > middle + 50:
+        image = ImageOps.invert(image)
+        gray = image.convert("L")
+
+    # A coarse local maximum estimates paper brightness without following
+    # individual digits and dashes. Smooth the estimate before dividing.
+    background = gray.resize((72, 72), Image.Resampling.BOX)
+    background = background.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1))
+    if np.percentile(np.asarray(background), 10) >= 185:
+        return image
+    illumination = np.asarray(background.resize(image.size, Image.Resampling.BILINEAR))
+    gain = 255.0 / np.maximum(illumination.astype(np.float32), 64)
+    channels = [Image.fromarray(np.minimum(np.asarray(channel) * gain, 255).astype(np.uint8))
+                for channel in image.split()]
+    return Image.merge(image.mode, channels)
+
+
+def _orient_grid(grid: Image.Image) -> Image.Image:
+    """Find the clue corner across all cells and rotate once without interpolation."""
+    gray = np.asarray(grid.convert("L"))
+    scores = []
+    for turns in range(4):
+        cells = np.rot90(gray, turns).reshape(9, CELL, 9, CELL)
+        # Skip the frame and the dashed outlines near each cell edge.
+        corners = cells[:, 14:32, :, 14:32]
+        scores.append(np.count_nonzero(corners < 125))
+    best = int(np.argmax(scores))
+    if best == 0 or scores[best] < 2 * sorted(scores)[-2]:
+        return grid
+    return grid.rotate(90 * best)
+
+
+def _correct_perspective(image: Image.Image) -> Image.Image | None:
+    gray = np.asarray(image.convert("L"))
+    # A shadow can join the outer frame to the page edge. A stricter second
+    # mask separates dark lines from the residual shadow.
+    return _tilted_grid(image, gray < 160) or _tilted_grid(image, gray < 130)
+
+
+def _locate_grid(image: Image.Image) -> Image.Image:
     preview = image.copy()
     preview.thumbnail((1500, 1500))
     dark = np.asarray(preview.convert("L")) < 138
     try:
         straight = _straight_grid(image, dark)
     except PuzzleError:
-        corrected = _tilted_grid(image)
+        corrected = _correct_perspective(image)
         if corrected is None:
             raise
         return corrected
     if _aligned(straight):
         return straight
-    return _tilted_grid(image) or straight
+    return _correct_perspective(image) or straight
+
+
+def extract_grid(image: Image.Image) -> Image.Image:
+    """Return a uniformly lit, upright board with clues in the upper left."""
+    return _orient_grid(_locate_grid(_normalize_lighting(image)))
 
 
 def _has_dashes(gray: np.ndarray, cell: int, edge: int) -> bool:

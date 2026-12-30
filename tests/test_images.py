@@ -7,7 +7,7 @@ from pathlib import Path
 from time import monotonic
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 from killer_sudoku import OcrUnavailable, PuzzleError, solve_image
 from killer_sudoku.ocr import read_sums
@@ -35,6 +35,34 @@ class ImageTests(unittest.TestCase):
 
     def test_independent_transparent_board(self):
         self.assert_golden(EXAMPLES / "transparent.png", "transparent")
+
+    def test_quarter_turns(self):
+        for name in ("screenshot", "transparent"):
+            board = load_image(EXAMPLES / (name + ".png"))
+            for angle in (90, 180, 270):
+                with self.subTest(name=name, angle=angle):
+                    self.assert_golden(as_file(board.rotate(angle, expand=True)), name)
+
+    def test_dark_board_with_light_clues(self):
+        board = load_image(EXAMPLES / "screenshot.png")
+        dark = ImageOps.invert(board).point([25 + round(i * 0.78) for i in range(256)] * 3)
+        self.assert_golden(as_file(dark.rotate(90, expand=True)))
+
+    def test_dark_margins_around_light_board(self):
+        board = load_image(EXAMPLES / "transparent.png")
+        self.assert_golden(as_file(ImageOps.expand(board, 160, "#161616")), "transparent")
+
+    def test_shadow_with_rotation(self):
+        for name in ("screenshot", "transparent"):
+            board = load_image(EXAMPLES / (name + ".png"))
+            gradient = Image.linear_gradient("L").rotate(90).resize(board.size)
+            shade = gradient.point(lambda value: 128 + value / 2).convert("RGB")
+            shaded = ImageChops.multiply(board, shade)
+            for angle in (0, 3):
+                with self.subTest(name=name, angle=angle):
+                    photo = shaded.rotate(angle, Image.Resampling.BICUBIC,
+                                          expand=True, fillcolor="white")
+                    self.assert_golden(as_file(photo, "JPEG", quality=85), name)
 
     def test_rotated_boards(self):
         for name in ("screenshot", "transparent"):
