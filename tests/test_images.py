@@ -133,7 +133,9 @@ class ImageTests(unittest.TestCase):
         # Line 2 is absent. The word from line 3 must stay with the third cage.
         tsv = ("level\tleft\ttop\theight\tconf\ttext\n"
                "5\t5\t5\t12\t95\t9\n5\t5\t225\t12\t95\t8")
-        with patch("killer_sudoku.ocr._tesseract", side_effect=[tsv, "4"]):
-            totals = read_sums(Image.new("L", (SIDE, SIDE), 255), [[0], [1], [2]],
-                               ink_limit=95, deadline=monotonic()+10)
+        grid = Image.new("L", (SIDE, SIDE), 255)
+        ImageDraw.Draw(grid).rectangle((CELL + 16, 10, CELL + 24, 27), fill=0)
+        isolated = "level\tleft\ttop\theight\tconf\ttext\n5\t5\t5\t12\t94\t4"
+        with patch("killer_sudoku.ocr._tesseract", side_effect=[tsv, isolated]):
+            totals = read_sums(grid, [[0], [1], [2]], ink_limit=95, deadline=monotonic()+10)
         self.assertEqual(totals, [9, 4, 8])
