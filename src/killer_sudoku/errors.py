@@ -11,3 +11,7 @@ class OcrUnavailable(RuntimeError):
 
 class ClueError(PuzzleError):
     """The photographed cage totals are missing or inconsistent."""
+
+
+class NoSolution(PuzzleError):
+    """A complete set of clues has no solution."""

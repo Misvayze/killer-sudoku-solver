@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from time import monotonic
 
-from .errors import ClueError, PuzzleError
+from .errors import ClueError, NoSolution, PuzzleError
 
 DIGITS = frozenset(range(1, 10))
 ROWS = tuple(tuple(range(9 * r, 9 * r + 9)) for r in range(9))
@@ -124,7 +124,7 @@ def solve(groups, totals, *, seconds=20):
 
     search([set(DIGITS) for _ in range(81)])
     if not answers:
-        raise PuzzleError("По распознанным условиям решения нет.")
+        raise NoSolution("По распознанным условиям решения нет.")
     if len(answers) > 1:
         raise PuzzleError("По распознанным условиям есть несколько решений.")
     return answers[0]
