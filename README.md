@@ -35,6 +35,10 @@ To check the language data, run `tesseract --list-langs` and look for `eng`. [Te
 
 Create a bot with [BotFather](https://t.me/BotFather). For an interactive local run, enter `killer-sudoku bot` and paste the token at the hidden prompt. The bot replies to a photo or a PNG/JPEG/WebP image document. Sending the original as a file preserves fine print.
 
+If recognition leaves a missing or inconsistent sum, the bot can show an enlarged cell with the clue outlined in red. Reply directly to that photo with the correct sum. The bot rechecks the board and asks about another clue if needed. The OCR score comes from Tesseract and is uncalibrated. A score of 80 does not imply 80% accuracy.
+
+To check a specific cage, attach the caption `/check 1 2` to the input image. The numbers are the row and column of any cell inside the cage, counted from 1 on the upright board. On `examples/screenshot.png`, reply with `12`. Send `/cancel` to stop. Pending reviews are stored in memory for up to 10 minutes per prompt, one per sender and chat, with a limit of 16 across the bot. A restart clears the reviews.
+
 On a server with Docker Compose, copy `.env.example` to `.env`, set `TELEGRAM_BOT_TOKEN` in that file, then run:
 
 ```bash
@@ -51,12 +55,12 @@ Use `docker compose down` to stop. The container includes Python, the OCR engine
 | Normalize the lighting | Detect light clues on dark backgrounds and compensate for uneven brightness using a local estimate of the background. |
 | Locate the board | Check the major grid lines, correct perspective when needed, then use the clue positions to undo quarter turns. |
 | Recover the cages | A local contrast measurement finds dashes on 144 shared edges. Flood fill joins connected cells. Cage color is optional. |
-| Read the clues | Tesseract returns words with coordinates. Missing or low-confidence sums are read again from individual crops. |
+| Read the clues | Tesseract reads the sheet and retries uncertain digits in isolation. If the clues conflict, the solver tries additional thresholds and ranks observed sums by votes and confidence. |
 | Verify the answer | Digit domains shrink under Sudoku and cage constraints. Search branches on the smallest remaining domain and stops if it finds a second solution. |
 
 Use an unfilled 9×9 board with dashed outlines and a clue in the top-left cell of each cage. Keep all four corners visible. The solver returns an upright, light-background board even when the input is rotated or uses a dark theme. The JSON coordinates follow this upright orientation.
 
-The image tests use two reference puzzles with simulated shadows, rotations and changes in contrast. Real phone photos, strong blur and very small clues can still cause recognition failures. A unique answer validates the *recognized* puzzle. Exact image-to-reference tests check the recognition itself.
+The image tests use two reference puzzles with simulated shadows, rotations and changes in contrast. Real phone photos, strong blur and very small clues can still cause recognition failures. A unique answer validates the *recognized* puzzle. Exact image-to-reference tests check the recognition itself. The bot requests a clearer image when more than a third of the clues are missing. Manual sum review assumes the cage boundaries are correct.
 
 ## Reproduce the checks
 
