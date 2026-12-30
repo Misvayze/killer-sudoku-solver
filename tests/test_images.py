@@ -36,6 +36,26 @@ class ImageTests(unittest.TestCase):
     def test_independent_transparent_board(self):
         self.assert_golden(EXAMPLES / "transparent.png", "transparent")
 
+    def test_rotated_boards(self):
+        for name in ("screenshot", "transparent"):
+            board = load_image(EXAMPLES / (name + ".png"))
+            for angle in (-3, 1, 3):
+                with self.subTest(name=name, angle=angle):
+                    rotated = board.rotate(angle, Image.Resampling.BICUBIC,
+                                           expand=True, fillcolor="white")
+                    self.assert_golden(as_file(rotated), name)
+
+    def test_perspective_boards(self):
+        for name in ("screenshot", "transparent"):
+            with self.subTest(name=name):
+                board = load_image(EXAMPLES / (name + ".png"))
+                tilted = board.transform(
+                    board.size, Image.Transform.PERSPECTIVE,
+                    (1.13, 0.06, -99, -0.04, 1.18, -28, 0, 0.00009),
+                    Image.Resampling.BICUBIC, fillcolor="white",
+                )
+                self.assert_golden(as_file(tilted), name)
+
     def test_transparent_board_on_white(self):
         self.assert_golden(as_file(load_image(EXAMPLES / "transparent.png")), "transparent")
 
