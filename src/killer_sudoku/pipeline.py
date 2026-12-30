@@ -47,11 +47,16 @@ def solve_image(source):
     check_empty_cells(grid)
     groups = find_cages(grid)
     deadline = monotonic() + 35
-    try:
-        totals = read_sums(grid, groups, ink_limit=95, deadline=deadline)
-        validate_cages(groups, totals)
-    except ClueError:
-        # Re-read the pixels with a different threshold. Never invent the missing sum.
-        totals = read_sums(grid, groups, ink_limit=80, deadline=deadline)
+    # Interpolation can lighten thin strokes. Retry with lighter ink included,
+    # then with only dark ink, sharing a single OCR time budget.
+    ink_limits = (95, 140, 80)
+    for ink_limit in ink_limits:
+        try:
+            totals = read_sums(grid, groups, ink_limit=ink_limit, deadline=deadline)
+            validate_cages(groups, totals)
+            break
+        except ClueError:
+            if ink_limit == ink_limits[-1]:
+                raise
     values = solve(groups, totals)
     return Solution(annotate(grid, values), values, groups, totals)
